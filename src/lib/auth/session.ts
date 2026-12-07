@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
+import { getLocalDataDir } from "@/lib/storage/attachments";
 import type { SessionUser } from "@/types/domain";
 
 export const SESSION_COOKIE_NAME = "rcg_khata_session";
@@ -10,11 +11,6 @@ const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 interface SecretStore {
   sessionSecret: string;
   attachmentSecret: string;
-}
-
-function getLocalDataDir(): string {
-  const dir = process.env.LOCAL_DATA_DIR || ".data";
-  return path.isAbsolute(dir) ? dir : path.join(process.cwd(), dir);
 }
 
 function getOrCreateLocalSecrets(): SecretStore {
@@ -44,12 +40,23 @@ function getOrCreateLocalSecrets(): SecretStore {
   return generated;
 }
 
+function readConfiguredSecret(envVal: string | undefined): string | null {
+  const trimmed = envVal?.trim();
+  if (!trimmed || trimmed.startsWith("replace-with-")) {
+    return null;
+  }
+  return trimmed;
+}
+
 export function getSessionSecret(): string {
-  return process.env.APP_SESSION_SECRET || getOrCreateLocalSecrets().sessionSecret;
+  return readConfiguredSecret(process.env.APP_SESSION_SECRET) || getOrCreateLocalSecrets().sessionSecret;
 }
 
 export function getAttachmentSecret(): string {
-  return process.env.ATTACHMENT_SIGNING_SECRET || getOrCreateLocalSecrets().attachmentSecret;
+  return (
+    readConfiguredSecret(process.env.ATTACHMENT_SIGNING_SECRET) ||
+    getOrCreateLocalSecrets().attachmentSecret
+  );
 }
 
 export function hashPassword(password: string): string {

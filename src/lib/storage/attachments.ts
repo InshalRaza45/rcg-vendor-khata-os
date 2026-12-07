@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -11,9 +12,43 @@ export const ALLOWED_MIME_TYPES = new Set([
   "application/pdf",
 ]);
 
+function isDirectoryWritable(dirPath: string): boolean {
+  try {
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getLocalDataDir(): string {
-  const dir = process.env.LOCAL_DATA_DIR || ".data";
-  return path.isAbsolute(dir) ? dir : path.join(process.cwd(), dir);
+  const configured = process.env.LOCAL_DATA_DIR?.trim();
+  const cwd = process.cwd();
+  const serverlessOrReadOnlyCwd =
+    process.env.VERCEL === "1" ||
+    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+    !isDirectoryWritable(cwd);
+
+  if (configured) {
+    if (path.isAbsolute(configured)) {
+      return configured;
+    }
+    if (serverlessOrReadOnlyCwd) {
+      const safeRelative = configured.replace(/^\.[\\/]+/, "").replace(/[^a-zA-Z0-9._-]/g, "_") || "rcg-khata-data";
+      return path.join(os.tmpdir(), safeRelative);
+    }
+    return path.join(cwd, configured);
+  }
+
+  const defaultDir = path.join(cwd, ".data");
+  if (
+    serverlessOrReadOnlyCwd ||
+    (fs.existsSync(defaultDir) && !isDirectoryWritable(defaultDir))
+  ) {
+    return path.join(os.tmpdir(), "rcg-khata-data");
+  }
+
+  return defaultDir;
 }
 
 export function getLocalAttachmentsDir(): string {

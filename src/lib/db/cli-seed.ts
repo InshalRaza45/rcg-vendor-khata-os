@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { getLocalDataDir } from "../storage/attachments";
 import { initializeLocalSqliteSchema } from "./local-schema";
 import { LOCAL_DEMO_CREDENTIALS, seedDemoDatabase } from "./seed-data";
 
-const dataDir = process.env.LOCAL_DATA_DIR
-  ? path.resolve(process.env.LOCAL_DATA_DIR)
-  : path.join(process.cwd(), ".data");
+const dataDir = getLocalDataDir();
 
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });

@@ -71,8 +71,9 @@ test.describe("RCG Purchasing & Vendor Khata OS Browser E2E", () => {
     await page.getByLabel("Amount (PKR)").fill("10000");
     await page.getByRole("button", { name: /Create Vendor/i }).click();
 
-    await expect(page.getByText("E2E Khyber Trims")).toBeVisible();
-    await page.getByRole("link", { name: "E2E Khyber Trims" }).click();
+    const vendorLink = page.getByRole("link", { name: "E2E Khyber Trims" });
+    await expect(vendorLink).toBeVisible();
+    await vendorLink.click();
     await page.waitForURL("**/vendors/**");
     await expect(page.getByText("Rs. 10,000.00").first()).toBeVisible();
 
