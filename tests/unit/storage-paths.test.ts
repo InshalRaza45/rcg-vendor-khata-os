@@ -51,22 +51,36 @@ describe("local data directory and Vercel fallback resolution", () => {
     expect(resolvedRelative).not.toBe(path.join(process.cwd(), ".data"));
   });
 
-  it("ignores .env.example placeholder secrets and verifies signed session tokens in tmp dir", () => {
+  it("requires configured APP_SESSION_SECRET on Vercel and signs/verifies local secrets safely", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rcg-secret-test-"));
     try {
+      // On Vercel, placeholder or missing APP_SESSION_SECRET must fail loudly instead of causing cross-lambda redirect loops
       process.env.VERCEL = "1";
       process.env.LOCAL_DATA_DIR = tmpDir;
       process.env.APP_SESSION_SECRET = "replace-with-strong-random-session-secret-min-32-chars";
+      expect(() => getSessionSecret()).toThrow(/APP_SESSION_SECRET/i);
 
-      const secret = getSessionSecret();
-      expect(secret).not.toContain("replace-with-");
-      expect(secret.length).toBeGreaterThanOrEqual(32);
+      // With a valid APP_SESSION_SECRET on Vercel, signing & verification work identically across serverless instances
+      process.env.APP_SESSION_SECRET = "prod-verified-strong-session-secret-min-32-characters";
+      expect(getSessionSecret()).toBe("prod-verified-strong-session-secret-min-32-characters");
+      const prodToken = createSessionToken("user-1", "org-1");
+      const prodVerified = verifySessionToken(prodToken);
+      expect(prodVerified?.userId).toBe("user-1");
+      expect(prodVerified?.orgId).toBe("org-1");
 
-      const token = createSessionToken("user-1", "org-1");
-      const verified = verifySessionToken(token);
-      expect(verified).not.toBeNull();
-      expect(verified?.userId).toBe("user-1");
-      expect(verified?.orgId).toBe("org-1");
+      // Locally (non-Vercel), missing env secret continues using .dev-secrets.json cleanly
+      delete process.env.VERCEL;
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      delete process.env.APP_SESSION_SECRET;
+
+      const localSecret = getSessionSecret();
+      expect(localSecret).not.toContain("replace-with-");
+      expect(localSecret.length).toBeGreaterThanOrEqual(32);
+
+      const localToken = createSessionToken("user-2", "org-2");
+      const localVerified = verifySessionToken(localToken);
+      expect(localVerified?.userId).toBe("user-2");
+      expect(localVerified?.orgId).toBe("org-2");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

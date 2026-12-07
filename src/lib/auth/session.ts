@@ -48,15 +48,34 @@ function readConfiguredSecret(envVal: string | undefined): string | null {
   return trimmed;
 }
 
+function isServerlessDeployment(): boolean {
+  return process.env.VERCEL === "1" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
+export function hasConfiguredSessionSecret(): boolean {
+  return Boolean(readConfiguredSecret(process.env.APP_SESSION_SECRET));
+}
+
 export function getSessionSecret(): string {
-  return readConfiguredSecret(process.env.APP_SESSION_SECRET) || getOrCreateLocalSecrets().sessionSecret;
+  const configured = readConfiguredSecret(process.env.APP_SESSION_SECRET);
+  if (configured) return configured;
+  if (isServerlessDeployment()) {
+    throw new Error(
+      "APP_SESSION_SECRET environment variable is not configured. Set a strong 32+ character APP_SESSION_SECRET in Vercel Project Settings -> Environment Variables and redeploy."
+    );
+  }
+  return getOrCreateLocalSecrets().sessionSecret;
 }
 
 export function getAttachmentSecret(): string {
-  return (
-    readConfiguredSecret(process.env.ATTACHMENT_SIGNING_SECRET) ||
-    getOrCreateLocalSecrets().attachmentSecret
-  );
+  const configured = readConfiguredSecret(process.env.ATTACHMENT_SIGNING_SECRET);
+  if (configured) return configured;
+  if (isServerlessDeployment()) {
+    throw new Error(
+      "ATTACHMENT_SIGNING_SECRET environment variable is not configured in Vercel Environment Variables."
+    );
+  }
+  return getOrCreateLocalSecrets().attachmentSecret;
 }
 
 export function hashPassword(password: string): string {
@@ -105,7 +124,13 @@ export function verifySessionToken(token: string | undefined | null): SessionPay
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [payloadB64, sig] = parts;
-  const expectedSig = signPayload(payloadB64, getSessionSecret());
+  let secret: string;
+  try {
+    secret = getSessionSecret();
+  } catch {
+    return null;
+  }
+  const expectedSig = signPayload(payloadB64, secret);
   const sigBuf = Buffer.from(sig);
   const expectedBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expectedBuf.length) return null;
@@ -137,7 +162,13 @@ export async function setSessionCookie(userId: string, orgId: string): Promise<v
 
 export async function clearSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
-  cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 0,
+  });
 }
 
 export async function getSessionPayloadFromCookies(): Promise<SessionPayload | null> {

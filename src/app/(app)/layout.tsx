@@ -3,6 +3,8 @@ import { getCurrentSessionUser } from "@/lib/auth/server";
 import { getDataMode, getRepository, isDemoMode } from "@/lib/db";
 import { AppShell } from "@/components/layout/app-shell";
 
+export const dynamic = "force-dynamic";
+
 export default async function AuthenticatedLayout({
   children,
 }: {

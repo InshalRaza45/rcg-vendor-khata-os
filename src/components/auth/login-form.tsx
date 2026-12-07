@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter } from "next/navigation";
 import { BookOpenCheck, ShieldCheck, Lock, Mail, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -19,7 +18,6 @@ interface LoginFormProps {
 }
 
 export function LoginForm({ dataMode, isDemoMode, demoHints }: LoginFormProps) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -41,8 +39,7 @@ export function LoginForm({ dataMode, isDemoMode, demoHints }: LoginFormProps) {
         setLoading(false);
         return;
       }
-      router.push("/dashboard");
-      router.refresh();
+      window.location.replace("/dashboard");
     } catch {
       setError("Network error while signing in");
       setLoading(false);

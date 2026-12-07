@@ -4,6 +4,8 @@ import { getDataMode, isDemoMode } from "@/lib/db";
 import { LOCAL_DEMO_CREDENTIALS } from "@/lib/db/seed-data";
 import { LoginForm } from "@/components/auth/login-form";
 
+export const dynamic = "force-dynamic";
+
 export default async function LoginPage() {
   const user = await getCurrentSessionUser();
   if (user) {
