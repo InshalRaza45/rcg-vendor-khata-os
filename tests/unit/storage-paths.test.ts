@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSessionToken, getSessionSecret, verifySessionToken } from "@/lib/auth/session";
 import { getDataMode, isDemoMode } from "@/lib/db";
+import { __resetPostgresPoolForTests, getPostgresPool } from "@/lib/db/postgres-schema";
 import { getLocalDataDir } from "@/lib/storage/attachments";
 
 describe("local data directory and Vercel fallback resolution", () => {
@@ -110,5 +111,16 @@ describe("local data directory and Vercel fallback resolution", () => {
 
     process.env.DATA_MODE = "local";
     expect(getDataMode()).toBe("local");
+  });
+
+  it("strips sslmode from Supabase Postgres URLs so rejectUnauthorized: false is honored", async () => {
+    await __resetPostgresPoolForTests();
+    process.env.POSTGRES_URL =
+      "postgres://postgres:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x";
+    const pool = getPostgresPool();
+    expect(pool.options.connectionString).not.toContain("sslmode=");
+    expect(pool.options.connectionString).toContain("supa=base-pooler.x");
+    expect(pool.options.ssl).toEqual({ rejectUnauthorized: false });
+    await __resetPostgresPoolForTests();
   });
 });

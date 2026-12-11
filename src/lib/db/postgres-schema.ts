@@ -45,8 +45,23 @@ export function getPostgresPool(): Pool {
     connStr.includes("pooler.supabase.com") ||
     process.env.VERCEL === "1";
 
+  // Remove query `sslmode` so pg-connection-string does not override `ssl.rejectUnauthorized: false`
+  // on Vercel <-> Supabase pooler chains (which otherwise fail with SELF_SIGNED_CERT_IN_CHAIN).
+  let normalizedConnStr = connStr;
+  if (needsSsl) {
+    try {
+      const parsed = new URL(connStr);
+      parsed.searchParams.delete("sslmode");
+      normalizedConnStr = parsed.toString();
+    } catch {
+      normalizedConnStr = connStr
+        .replace(/([?&])sslmode=[^&]*&?/gi, "$1")
+        .replace(/[?&]$/, "");
+    }
+  }
+
   globalPool = new Pool({
-    connectionString: connStr,
+    connectionString: normalizedConnStr,
     max: 6,
     idleTimeoutMillis: 20000,
     connectionTimeoutMillis: 10000,
