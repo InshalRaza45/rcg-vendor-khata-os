@@ -4,13 +4,21 @@ import { handleApiError, requireSessionUser } from "@/lib/auth/server";
 import { getRepository } from "@/lib/db";
 import { purchaseOrderCreateSchema } from "@/lib/validation/schemas";
 
+import type { POStatus } from "@/types/domain";
+
 export async function GET(req: Request) {
   try {
     const user = await requireSessionUser();
     const { searchParams } = new URL(req.url);
     const vendorId = searchParams.get("vendorId") || undefined;
+    const status = (searchParams.get("status") as POStatus | "all" | null) || undefined;
+    const search = searchParams.get("search") || undefined;
     const repo = getRepository();
-    const purchaseOrders = await repo.listPurchaseOrders(user.organizationId, vendorId);
+    const purchaseOrders = await repo.listPurchaseOrders(user.organizationId, {
+      vendorId,
+      status,
+      search,
+    });
     return NextResponse.json({ purchaseOrders });
   } catch (err) {
     return handleApiError(err);

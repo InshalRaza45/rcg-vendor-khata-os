@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, RotateCcw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -23,10 +23,28 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
   const [search, setSearch] = useState("");
   const [action, setAction] = useState("all");
   const [entityType, setEntityType] = useState("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [loading, setLoading] = useState(false);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
 
   const fetchLogs = useCallback(
-    async (opts?: { page?: number; search?: string; action?: string; entityType?: string }) => {
+    async (opts?: {
+      page?: number;
+      search?: string;
+      action?: string;
+      entityType?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    }) => {
+      const reqId = ++reqSeqRef.current;
       setLoading(true);
       try {
         const p = opts?.page ?? page;
@@ -37,19 +55,36 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
           action: opts?.action ?? action,
           entityType: opts?.entityType ?? entityType,
         });
+        const df = opts?.dateFrom ?? dateFrom;
+        const dt = opts?.dateTo ?? dateTo;
+        if (df) qs.set("dateFrom", df);
+        if (dt) qs.set("dateTo", dt);
         const res = await fetch(`/api/audit-logs?${qs.toString()}`);
-        if (res.ok) {
+        if (res.ok && reqId === reqSeqRef.current) {
           const d = await res.json();
           setLogs(d.items || []);
           setTotal(d.total || 0);
           setPage(d.page || 1);
         }
       } finally {
-        setLoading(false);
+        if (reqId === reqSeqRef.current) setLoading(false);
       }
     },
-    [page, search, action, entityType]
+    [page, search, action, entityType, dateFrom, dateTo]
   );
+
+  const hasActiveFilters =
+    search.trim().length > 0 || action !== "all" || entityType !== "all" || Boolean(dateFrom) || Boolean(dateTo);
+
+  function clearFilters() {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearch("");
+    setAction("all");
+    setEntityType("all");
+    setDateFrom("");
+    setDateTo("");
+    fetchLogs({ page: 1, search: "", action: "all", entityType: "all", dateFrom: "", dateTo: "" });
+  }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -63,12 +98,17 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
             className="pl-9"
             value={search}
             onChange={(e) => {
-              setSearch(e.target.value);
-              fetchLogs({ page: 1, search: e.target.value });
+              const val = e.target.value;
+              setSearch(val);
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+              searchTimerRef.current = setTimeout(() => {
+                fetchLogs({ page: 1, search: val });
+              }, 180);
             }}
           />
         </div>
         <Select
+          aria-label="Filter by audit action"
           className="w-44"
           value={action}
           onChange={(e) => {
@@ -79,6 +119,8 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
           <option value="all">All Actions</option>
           <option value="create">Create</option>
           <option value="update">Update</option>
+          <option value="receive_goods">Goods Receipt</option>
+          <option value="cancel">Cancel PO</option>
           <option value="void">Void / Reversal</option>
           <option value="export">Export</option>
           <option value="backup">Backup</option>
@@ -89,6 +131,7 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
           <option value="demo_reset">Demo Reset</option>
         </Select>
         <Select
+          aria-label="Filter by entity type"
           className="w-44"
           value={entityType}
           onChange={(e) => {
@@ -99,12 +142,39 @@ export function ActivityLogClient({ initialLogs, initialTotal }: ActivityLogClie
           <option value="all">All Entities</option>
           <option value="vendor">Vendor</option>
           <option value="opening_balance">Opening Balance</option>
+          <option value="purchase_order">Purchase Order</option>
           <option value="purchase_bill">Purchase Bill</option>
           <option value="payment">Payment</option>
+          <option value="payment_allocation">Payment Allocation</option>
           <option value="user">User / Role</option>
           <option value="backup_record">Backup / Restore</option>
           <option value="organization">Organization</option>
         </Select>
+        <Input
+          aria-label="Audit date from"
+          type="date"
+          className="w-34 text-xs"
+          value={dateFrom}
+          onChange={(e) => {
+            setDateFrom(e.target.value);
+            fetchLogs({ page: 1, dateFrom: e.target.value });
+          }}
+        />
+        <Input
+          aria-label="Audit date to"
+          type="date"
+          className="w-34 text-xs"
+          value={dateTo}
+          onChange={(e) => {
+            setDateTo(e.target.value);
+            fetchLogs({ page: 1, dateTo: e.target.value });
+          }}
+        />
+        {hasActiveFilters ? (
+          <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+            <RotateCcw className="h-3.5 w-3.5" /> Clear
+          </Button>
+        ) : null}
       </div>
 
       <Card className="overflow-hidden">

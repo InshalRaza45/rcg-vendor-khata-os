@@ -134,12 +134,14 @@ export class SupabaseRepository implements DataRepository {
   async listPayments(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getPayment(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async createPayment(): Promise<never> { throw new Error("Requires active Supabase connection."); }
+  async updatePaymentAllocations(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async voidPayment(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getVendorLedger(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getDashboardStats(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getAgingReport(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async createAttachmentRecord(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getAttachment(): Promise<never> { throw new Error("Requires active Supabase connection."); }
+  async getAttachmentBlob(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async listVendorDocuments(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async linkAttachmentToEntity(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async listAuditLogs(): Promise<never> { throw new Error("Requires active Supabase connection."); }
@@ -148,6 +150,7 @@ export class SupabaseRepository implements DataRepository {
   async listBackups(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async createBackup(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async getBackupRecord(): Promise<never> { throw new Error("Requires active Supabase connection."); }
+  async getBackupBlob(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async restoreBackup(): Promise<never> { throw new Error("Requires active Supabase connection."); }
   async resetDemoData(): Promise<never> { throw new Error("Reset demo data is only available in DEMO/LOCAL mode."); }
 }

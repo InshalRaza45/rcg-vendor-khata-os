@@ -27,7 +27,7 @@ import {
 import { Input, Label, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { formatDateTimePK } from "@/lib/format";
-import type { BackupRecord, Organization, SessionUser, VendorSummary } from "@/types/domain";
+import type { BackupRecord, DataMode, Organization, SessionUser, VendorSummary } from "@/types/domain";
 
 interface ExportBackupClientProps {
   user: SessionUser;
@@ -35,7 +35,7 @@ interface ExportBackupClientProps {
   vendors: VendorSummary[];
   initialBackups: BackupRecord[];
   isDemoMode: boolean;
-  dataMode: "local" | "supabase";
+  dataMode: DataMode;
 }
 
 export function ExportBackupClient({
@@ -98,7 +98,7 @@ export function ExportBackupClient({
       }
       toast({
         variant: "success",
-        title: "Local Backup Snapshot Created",
+        title: dataMode === "postgres" ? "Database Backup Snapshot Created" : "Local Backup Snapshot Created",
         description: `${d.backup.filePath} (${(d.backup.sizeBytes / 1024).toFixed(1)} KB)`,
       });
       setBackupNote("");
@@ -389,18 +389,22 @@ export function ExportBackupClient({
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-amber-950">
-                      Daily Hosted Cloud Backup Policy ({organization.preferences.backupRetentionDays}d retention)
+                      Backup Storage Policy ({organization.preferences.backupRetentionDays}d retention)
                     </span>
-                    <Badge variant="warning">SIMULATED IN DEMO</Badge>
+                    <Badge variant={dataMode === "postgres" ? "success" : "warning"}>
+                      {dataMode === "postgres" ? "PERSISTENT POSTGRES" : "SIMULATED IN DEMO"}
+                    </Badge>
                   </div>
                   <p className="mt-1 text-xs text-amber-900">
-                    {lastSimulatedCloud
+                    {dataMode === "postgres"
+                      ? "Your data is stored persistently in PostgreSQL. Manual ZIP snapshots include all relational tables and private attachments."
+                      : lastSimulatedCloud
                       ? `SIMULATED check at ${formatDateTimePK(
                           lastSimulatedCloud.createdAt
-                        )}. In local demo mode, offsite cloud replication is SIMULATED — connect Supabase + Vercel Cron for real hosted daily backups.`
+                        )}. In local demo mode, offsite cloud replication is SIMULATED — connect Supabase + PostgreSQL for persistent cloud storage.`
                       : "Offsite cloud backup is simulated in local demo mode."}
                   </p>
-                  {isDemoMode ? (
+                  {isDemoMode && dataMode === "local" ? (
                     <div className="mt-3 flex justify-end">
                       <Button
                         size="sm"

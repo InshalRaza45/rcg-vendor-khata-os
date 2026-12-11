@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Download, FilePlus2, FileText, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FilePlus2, FileText, RotateCcw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,12 +38,21 @@ export function PurchasesRegisterClient({
   const [vendorId, setVendorId] = useState("all");
   const [categoryId, setCategoryId] = useState("all");
   const [paymentStatus, setPaymentStatus] = useState<"all" | "unpaid" | "partial" | "paid">("all");
+  const [billStatus, setBillStatus] = useState<"all" | "posted" | "voided">("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [loading, setLoading] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [inspectBillId, setInspectBillId] = useState<string | null>(initialInspectBillId || null);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
 
   const fetchBills = useCallback(
     async (opts?: {
@@ -52,9 +61,11 @@ export function PurchasesRegisterClient({
       vendorId?: string;
       categoryId?: string;
       paymentStatus?: string;
+      status?: string;
       dateFrom?: string;
       dateTo?: string;
     }) => {
+      const reqId = ++reqSeqRef.current;
       setLoading(true);
       try {
         const p = opts?.page ?? page;
@@ -65,24 +76,67 @@ export function PurchasesRegisterClient({
           vendorId: opts?.vendorId ?? vendorId,
           categoryId: opts?.categoryId ?? categoryId,
           paymentStatus: opts?.paymentStatus ?? paymentStatus,
+          status: opts?.status ?? billStatus,
         });
         const df = opts?.dateFrom ?? dateFrom;
         const dt = opts?.dateTo ?? dateTo;
         if (df) qs.set("dateFrom", df);
         if (dt) qs.set("dateTo", dt);
         const res = await fetch(`/api/bills?${qs.toString()}`);
-        if (res.ok) {
+        if (res.ok && reqId === reqSeqRef.current) {
           const d = await res.json();
           setBills(d.items || []);
           setTotal(d.total || 0);
           setPage(d.page || 1);
         }
       } finally {
-        setLoading(false);
+        if (reqId === reqSeqRef.current) setLoading(false);
       }
     },
-    [page, search, vendorId, categoryId, paymentStatus, dateFrom, dateTo]
+    [page, search, vendorId, categoryId, paymentStatus, billStatus, dateFrom, dateTo]
   );
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    vendorId !== "all" ||
+    categoryId !== "all" ||
+    paymentStatus !== "all" ||
+    billStatus !== "all" ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
+
+  function clearFilters() {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearch("");
+    setVendorId("all");
+    setCategoryId("all");
+    setPaymentStatus("all");
+    setBillStatus("all");
+    setDateFrom("");
+    setDateTo("");
+    fetchBills({
+      page: 1,
+      search: "",
+      vendorId: "all",
+      categoryId: "all",
+      paymentStatus: "all",
+      status: "all",
+      dateFrom: "",
+      dateTo: "",
+    });
+  }
+
+  function buildExportQuery(format: "pdf" | "csv") {
+    const qs = new URLSearchParams({ format, scope: "purchases" });
+    if (vendorId !== "all") qs.set("vendorId", vendorId);
+    if (categoryId !== "all") qs.set("categoryId", categoryId);
+    if (paymentStatus !== "all") qs.set("paymentStatus", paymentStatus);
+    if (billStatus !== "all") qs.set("status", billStatus);
+    if (search.trim()) qs.set("search", search.trim());
+    if (dateFrom) qs.set("dateFrom", dateFrom);
+    if (dateTo) qs.set("dateTo", dateTo);
+    return qs.toString();
+  }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -97,12 +151,17 @@ export function PurchasesRegisterClient({
               className="pl-9"
               value={search}
               onChange={(e) => {
-                setSearch(e.target.value);
-                fetchBills({ page: 1, search: e.target.value });
+                const val = e.target.value;
+                setSearch(val);
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  fetchBills({ page: 1, search: val });
+                }, 180);
               }}
             />
           </div>
           <Select
+            aria-label="Filter by vendor"
             className="w-44"
             value={vendorId}
             onChange={(e) => {
@@ -118,6 +177,7 @@ export function PurchasesRegisterClient({
             ))}
           </Select>
           <Select
+            aria-label="Filter by category"
             className="w-36"
             value={categoryId}
             onChange={(e) => {
@@ -133,6 +193,7 @@ export function PurchasesRegisterClient({
             ))}
           </Select>
           <Select
+            aria-label="Filter by settlement status"
             className="w-36"
             value={paymentStatus}
             onChange={(e) => {
@@ -146,7 +207,22 @@ export function PurchasesRegisterClient({
             <option value="partial">Partially Paid</option>
             <option value="paid">Fully Paid</option>
           </Select>
+          <Select
+            aria-label="Filter by record status"
+            className="w-32"
+            value={billStatus}
+            onChange={(e) => {
+              const val = e.target.value as "all" | "posted" | "voided";
+              setBillStatus(val);
+              fetchBills({ page: 1, status: val });
+            }}
+          >
+            <option value="all">All Status</option>
+            <option value="posted">Posted</option>
+            <option value="voided">Voided</option>
+          </Select>
           <Input
+            aria-label="Bill date from"
             type="date"
             className="w-34 text-xs"
             value={dateFrom}
@@ -156,6 +232,7 @@ export function PurchasesRegisterClient({
             }}
           />
           <Input
+            aria-label="Bill date to"
             type="date"
             className="w-34 text-xs"
             value={dateTo}
@@ -164,32 +241,25 @@ export function PurchasesRegisterClient({
               fetchBills({ page: 1, dateTo: e.target.value });
             }}
           />
+          {hasActiveFilters ? (
+            <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" /> Clear
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const qs = new URLSearchParams({ format: "pdf", scope: "purchases" });
-              if (vendorId !== "all") qs.set("vendorId", vendorId);
-              if (dateFrom) qs.set("dateFrom", dateFrom);
-              if (dateTo) qs.set("dateTo", dateTo);
-              window.open(`/api/exports?${qs.toString()}`, "_blank");
-            }}
+            onClick={() => window.open(`/api/exports?${buildExportQuery("pdf")}`, "_blank")}
           >
             <FileText className="h-4 w-4" /> PDF
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const qs = new URLSearchParams({ format: "csv", scope: "purchases" });
-              if (vendorId !== "all") qs.set("vendorId", vendorId);
-              if (dateFrom) qs.set("dateFrom", dateFrom);
-              if (dateTo) qs.set("dateTo", dateTo);
-              window.open(`/api/exports?${qs.toString()}`, "_blank");
-            }}
+            onClick={() => window.open(`/api/exports?${buildExportQuery("csv")}`, "_blank")}
           >
             <Download className="h-4 w-4" /> CSV
           </Button>

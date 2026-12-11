@@ -13,6 +13,8 @@ export async function GET(req: Request) {
       search: searchParams.get("search") ?? undefined,
       categoryId: searchParams.get("categoryId") ?? undefined,
       status: (searchParams.get("status") as "active" | "inactive" | "all") ?? "all",
+      balanceFilter:
+        (searchParams.get("balanceFilter") as "all" | "payable" | "advance" | "settled") ?? "all",
       page: Number(searchParams.get("page") || "1"),
       pageSize: Number(searchParams.get("pageSize") || "25"),
     });

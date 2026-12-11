@@ -513,6 +513,20 @@ export function ReportsClient({
               >
                 Load Statement
               </Button>
+              {stmtFrom || stmtTo ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setStmtFrom("");
+                    setStmtTo("");
+                    loadStatement(stmtVendorId, "", "");
+                  }}
+                >
+                  Clear Dates
+                </Button>
+              ) : null}
             </div>
 
             {canExport && stmtVendorId ? (

@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ["node:sqlite", "pdfkit", "exceljs", "jszip"],
+  serverExternalPackages: ["node:sqlite", "pg", "pdfkit", "exceljs", "jszip"],
   images: {
     unoptimized: true,
   },

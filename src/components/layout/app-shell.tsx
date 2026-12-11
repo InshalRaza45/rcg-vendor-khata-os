@@ -22,13 +22,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatPKRAbs, formatVendorBalance } from "@/lib/format";
-import type { Organization, Payment, PurchaseBill, SessionUser, VendorSummary } from "@/types/domain";
+import type { DataMode, Organization, Payment, PurchaseBill, SessionUser, VendorSummary } from "@/types/domain";
 
 interface AppShellProps {
   user: SessionUser;
   organization: Organization;
   isDemoMode: boolean;
-  dataMode: "local" | "supabase";
+  dataMode: DataMode;
   children: React.ReactNode;
 }
 
@@ -147,8 +147,8 @@ export function AppShell({
       <div className="border-t border-slate-800 p-4 text-xs">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-slate-400">Storage Mode</span>
-          <Badge variant={isDemoMode ? "warning" : "primary"} className="text-[10px]">
-            {isDemoMode ? "DEMO / LOCAL" : dataMode.toUpperCase()}
+          <Badge variant={dataMode === "postgres" ? "success" : isDemoMode ? "warning" : "primary"} className="text-[10px]">
+            {dataMode === "postgres" ? "POSTGRES • PERSISTENT" : isDemoMode ? "DEMO / LOCAL" : dataMode.toUpperCase()}
           </Badge>
         </div>
         <div className="rounded-lg bg-slate-800/80 p-2.5">

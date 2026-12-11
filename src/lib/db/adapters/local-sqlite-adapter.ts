@@ -23,6 +23,7 @@ import {
   getLocalAttachmentsDir,
   getLocalBackupsDir,
   getLocalDataDir,
+  readLocalAttachmentFile,
 } from "@/lib/storage/attachments";
 import { initializeLocalSqliteSchema } from "@/lib/db/local-schema";
 import {
@@ -41,6 +42,7 @@ import type {
   DataRepository,
   PaginatedResult,
   PaymentFilterParams,
+  POFilterParams,
   ReceivePOInput,
   UpdateBillInput,
   UpdatePOInput,
@@ -756,6 +758,12 @@ export class LocalSqliteRepository implements DataRepository {
       );
       args.push(params.categoryId);
     }
+    if (params.balanceFilter && params.balanceFilter !== "all") {
+      const balExpr = `COALESCE((SELECT SUM(le.debit_paisa - le.credit_paisa) FROM ledger_entries le WHERE le.vendor_id = v.id AND le.organization_id = v.organization_id), 0)`;
+      if (params.balanceFilter === "payable") where.push(`${balExpr} > 0`);
+      else if (params.balanceFilter === "advance") where.push(`${balExpr} < 0`);
+      else if (params.balanceFilter === "settled") where.push(`${balExpr} = 0`);
+    }
 
     const whereSql = where.join(" AND ");
     const countRow = db
@@ -1139,23 +1147,43 @@ export class LocalSqliteRepository implements DataRepository {
     return ob;
   }
 
-  async listPurchaseOrders(orgId: string, vendorId?: string): Promise<PurchaseOrder[]> {
+  async listPurchaseOrders(
+    orgId: string,
+    filterOrVendorId?: string | POFilterParams
+  ): Promise<PurchaseOrder[]> {
     const db = getDb();
-    const sql = vendorId
-      ? `SELECT po.*, v.name as vendor_name, p.name as entered_by_name
-         FROM purchase_orders po
-         JOIN vendors v ON v.id = po.vendor_id
-         LEFT JOIN profiles p ON p.id = po.entered_by
-         WHERE po.organization_id = ? AND po.vendor_id = ?
-         ORDER BY po.order_date DESC, po.created_at DESC`
-      : `SELECT po.*, v.name as vendor_name, p.name as entered_by_name
-         FROM purchase_orders po
-         JOIN vendors v ON v.id = po.vendor_id
-         LEFT JOIN profiles p ON p.id = po.entered_by
-         WHERE po.organization_id = ?
-         ORDER BY po.order_date DESC, po.created_at DESC`;
+    const params: POFilterParams =
+      typeof filterOrVendorId === "string"
+        ? { vendorId: filterOrVendorId }
+        : filterOrVendorId ?? {};
 
-    const rows = (vendorId ? db.prepare(sql).all(orgId, vendorId) : db.prepare(sql).all(orgId)) as Array<{
+    const where: string[] = ["po.organization_id = ?"];
+    const args: (string | number)[] = [orgId];
+
+    if (params.vendorId && params.vendorId !== "all") {
+      where.push("po.vendor_id = ?");
+      args.push(params.vendorId);
+    }
+    if (params.status && params.status !== "all") {
+      where.push("po.status = ?");
+      args.push(params.status);
+    }
+    if (params.search && params.search.trim().length > 0) {
+      const q = `%${params.search.trim().toLowerCase()}%`;
+      where.push(
+        `(LOWER(po.po_number) LIKE ? OR LOWER(v.name) LIKE ? OR LOWER(COALESCE(po.notes, '')) LIKE ? OR EXISTS (SELECT 1 FROM purchase_order_items poi WHERE poi.po_id = po.id AND LOWER(poi.description) LIKE ?))`
+      );
+      args.push(q, q, q, q);
+    }
+
+    const sql = `SELECT po.*, v.name as vendor_name, p.name as entered_by_name
+       FROM purchase_orders po
+       JOIN vendors v ON v.id = po.vendor_id
+       LEFT JOIN profiles p ON p.id = po.entered_by
+       WHERE ${where.join(" AND ")}
+       ORDER BY po.order_date DESC, po.created_at DESC`;
+
+    const rows = db.prepare(sql).all(...args) as Array<{
       id: string;
       organization_id: string;
       vendor_id: string;
@@ -2852,6 +2880,102 @@ export class LocalSqliteRepository implements DataRepository {
     return payment;
   }
 
+  async updatePaymentAllocations(
+    actor: SessionUser,
+    paymentId: string,
+    input: { allocations: { purchaseBillId: string; allocatedPaisa: number }[]; reason: string }
+  ): Promise<Payment> {
+    const db = getDb();
+    withTransaction(db, () => {
+      const payment = db
+        .prepare(`SELECT id, vendor_id, voucher_number, amount_paisa, status FROM payments WHERE id = ? AND organization_id = ?`)
+        .get(paymentId, actor.organizationId) as
+        | {
+            id: string;
+            vendor_id: string;
+            voucher_number: string;
+            amount_paisa: number;
+            status: "posted" | "voided";
+          }
+        | undefined;
+      if (!payment) throw new Error("Payment not found");
+      if (payment.status === "voided") throw new Error("Cannot update allocations on a voided payment");
+
+      const prevAllocs = db
+        .prepare(`SELECT purchase_bill_id, allocated_paisa FROM payment_allocations WHERE payment_id = ? AND status = 'active'`)
+        .all(paymentId);
+
+      const candidates = input.allocations.map((a) => {
+        const billRow = db
+          .prepare(
+            `SELECT b.id, b.vendor_id, b.status, b.total_paisa,
+                    COALESCE((SELECT SUM(pa.allocated_paisa) FROM payment_allocations pa WHERE pa.purchase_bill_id = b.id AND pa.status = 'active' AND pa.payment_id <> ?), 0) as other_allocated_paisa
+             FROM purchase_bills b
+             WHERE b.id = ? AND b.organization_id = ?`
+          )
+          .get(paymentId, a.purchaseBillId, actor.organizationId) as
+          | {
+              id: string;
+              vendor_id: string;
+              status: "posted" | "voided";
+              total_paisa: number;
+              other_allocated_paisa: number;
+            }
+          | undefined;
+        if (!billRow) throw new Error("Referenced purchase bill does not exist");
+        if (billRow.vendor_id !== payment.vendor_id) {
+          throw new Error("Allocation bill does not belong to this payment's vendor");
+        }
+        if (billRow.status !== "posted") {
+          throw new Error("Cannot allocate payment to a voided purchase bill");
+        }
+        return {
+          purchaseBillId: a.purchaseBillId,
+          allocatedPaisa: a.allocatedPaisa,
+          billRemainingPaisa: Math.max(0, billRow.total_paisa - billRow.other_allocated_paisa),
+        };
+      });
+
+      const validated = validatePaymentAllocations(payment.amount_paisa, candidates);
+      const now = new Date().toISOString();
+
+      db.prepare(`DELETE FROM payment_allocations WHERE payment_id = ? AND organization_id = ?`).run(
+        paymentId,
+        actor.organizationId
+      );
+
+      const allocStmt = db.prepare(
+        `INSERT INTO payment_allocations (id, organization_id, payment_id, purchase_bill_id, allocated_paisa, status, created_at)
+         VALUES (?, ?, ?, ?, ?, 'active', ?)`
+      );
+      for (const alloc of validated.normalizedAllocations) {
+        allocStmt.run(crypto.randomUUID(), actor.organizationId, paymentId, alloc.purchaseBillId, alloc.allocatedPaisa, now);
+      }
+      if (validated.unallocatedAdvancePaisa > 0) {
+        allocStmt.run(crypto.randomUUID(), actor.organizationId, paymentId, null, validated.unallocatedAdvancePaisa, now);
+      }
+
+      this.insertAudit(
+        db,
+        actor,
+        "update",
+        "payment_allocation",
+        paymentId,
+        { allocations: prevAllocs },
+        {
+          voucherNumber: payment.voucher_number,
+          allocations: validated.normalizedAllocations,
+          unallocatedAdvancePaisa: validated.unallocatedAdvancePaisa,
+        },
+        input.reason.trim()
+      );
+    });
+
+    const updated = await this.getPayment(actor.organizationId, paymentId);
+    if (!updated) throw new Error("Failed to load updated payment");
+    return updated;
+  }
+
   async voidPayment(actor: SessionUser, paymentId: string, reason: string): Promise<Payment> {
     const db = getDb();
     withTransaction(db, () => {
@@ -3363,6 +3487,12 @@ export class LocalSqliteRepository implements DataRepository {
     };
   }
 
+  async getAttachmentBlob(orgId: string, attachmentId: string): Promise<Buffer | null> {
+    const att = await this.getAttachment(orgId, attachmentId);
+    if (!att) return null;
+    return readLocalAttachmentFile(att.storagePath);
+  }
+
   async listVendorDocuments(orgId: string, vendorId: string): Promise<AttachmentRecord[]> {
     const db = getDb();
     const rows = db
@@ -3521,7 +3651,16 @@ export class LocalSqliteRepository implements DataRepository {
 
   async getAllExportDataset(
     orgId: string,
-    filters?: { vendorId?: string; dateFrom?: string; dateTo?: string }
+    filters?: {
+      vendorId?: string;
+      categoryId?: string;
+      paymentStatus?: "unpaid" | "partial" | "paid" | "all";
+      status?: "posted" | "voided" | "all";
+      method?: Payment["method"] | "all";
+      search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    }
   ) {
     const db = getDb();
     const organization = await this.getOrganization(orgId);
@@ -3575,6 +3714,10 @@ export class LocalSqliteRepository implements DataRepository {
       billWhere.push("b.vendor_id = ?");
       billArgs.push(filters.vendorId);
     }
+    if (filters?.status && filters.status !== "all") {
+      billWhere.push("b.status = ?");
+      billArgs.push(filters.status);
+    }
     if (filters?.dateFrom) {
       billWhere.push("b.bill_date >= ?");
       billArgs.push(filters.dateFrom);
@@ -3582,6 +3725,27 @@ export class LocalSqliteRepository implements DataRepository {
     if (filters?.dateTo) {
       billWhere.push("b.bill_date <= ?");
       billArgs.push(filters.dateTo);
+    }
+    if (filters?.categoryId && filters.categoryId !== "all") {
+      billWhere.push(
+        "(b.primary_category_id = ? OR EXISTS (SELECT 1 FROM purchase_items pi WHERE pi.bill_id = b.id AND pi.category_id = ?))"
+      );
+      billArgs.push(filters.categoryId, filters.categoryId);
+    }
+    if (filters?.search && filters.search.trim().length > 0) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      billWhere.push(
+        "(LOWER(b.internal_ref) LIKE ? OR LOWER(COALESCE(b.vendor_bill_number, '')) LIKE ? OR LOWER(v.name) LIKE ? OR LOWER(COALESCE(b.notes, '')) LIKE ?)"
+      );
+      billArgs.push(q, q, q, q);
+    }
+    const allocatedSub = `COALESCE((SELECT SUM(pa.allocated_paisa) FROM payment_allocations pa WHERE pa.purchase_bill_id = b.id AND pa.status = 'active'), 0)`;
+    if (filters?.paymentStatus === "unpaid") {
+      billWhere.push(`b.status = 'posted' AND ${allocatedSub} = 0`);
+    } else if (filters?.paymentStatus === "partial") {
+      billWhere.push(`b.status = 'posted' AND ${allocatedSub} > 0 AND ${allocatedSub} < b.total_paisa`);
+    } else if (filters?.paymentStatus === "paid") {
+      billWhere.push(`b.status = 'posted' AND ${allocatedSub} >= b.total_paisa`);
     }
 
     const rawBillRows = db
@@ -3591,7 +3755,7 @@ export class LocalSqliteRepository implements DataRepository {
                 po.po_number,
                 att.file_name as attachment_file_name,
                 p.name as entered_by_name,
-                COALESCE((SELECT SUM(pa.allocated_paisa) FROM payment_allocations pa WHERE pa.purchase_bill_id = b.id AND pa.status = 'active'), 0) as allocated_paisa
+                ${allocatedSub} as allocated_paisa
          FROM purchase_bills b
          JOIN vendors v ON v.id = b.vendor_id
          LEFT JOIN purchase_orders po ON po.id = b.po_id
@@ -3614,6 +3778,9 @@ export class LocalSqliteRepository implements DataRepository {
 
     const paymentsRes = await this.listPayments(orgId, {
       vendorId: filters?.vendorId,
+      method: filters?.method,
+      status: filters?.status,
+      search: filters?.search,
       dateFrom: filters?.dateFrom,
       dateTo: filters?.dateTo,
       page: 1,
@@ -3782,6 +3949,15 @@ export class LocalSqliteRepository implements DataRepository {
   async getBackupRecord(orgId: string, backupId: string): Promise<BackupRecord | null> {
     const list = await this.listBackups(orgId);
     return list.find((b) => b.id === backupId) ?? null;
+  }
+
+  async getBackupBlob(orgId: string, backupId: string): Promise<Buffer | null> {
+    const record = await this.getBackupRecord(orgId, backupId);
+    if (!record || record.isSimulated || !record.filePath) return null;
+    const baseDir = path.resolve(getLocalBackupsDir());
+    const fullPath = path.resolve(baseDir, path.basename(record.filePath));
+    if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) return null;
+    return fs.readFileSync(fullPath);
   }
 
   async restoreBackup(actor: SessionUser, backupId: string, reason: string): Promise<BackupRecord> {

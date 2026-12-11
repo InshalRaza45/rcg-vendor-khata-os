@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { handleApiError, requireSessionUser } from "@/lib/auth/server";
 import { createSignedAttachmentToken } from "@/lib/auth/session";
 import { getRepository } from "@/lib/db";
-import { saveLocalAttachmentFile, validateAttachmentUpload } from "@/lib/storage/attachments";
+import { sanitizeFileName, saveLocalAttachmentFile, validateAttachmentUpload } from "@/lib/storage/attachments";
 
 export async function POST(req: Request) {
   try {
@@ -22,9 +22,19 @@ export async function POST(req: Request) {
 
     validateAttachmentUpload(file.name, file.type, file.size);
     const buffer = Buffer.from(await file.arrayBuffer());
-    const { storagePath, safeName } = saveLocalAttachmentFile(user.organizationId, file.name, buffer);
-
     const repo = getRepository();
+
+    let storagePath: string;
+    let safeName: string;
+    if (repo.getMode() === "local") {
+      const saved = saveLocalAttachmentFile(user.organizationId, file.name, buffer);
+      storagePath = saved.storagePath;
+      safeName = saved.safeName;
+    } else {
+      safeName = sanitizeFileName(file.name);
+      storagePath = `pgblob/${user.organizationId}/${crypto.randomUUID()}_${safeName}`;
+    }
+
     const attachment = await repo.createAttachmentRecord(user, {
       entityType: entityTypeRaw as "purchase_bill" | "payment" | "vendor",
       entityId,
@@ -32,6 +42,7 @@ export async function POST(req: Request) {
       fileName: safeName,
       mimeType: file.type,
       sizeBytes: file.size,
+      content: buffer,
     });
 
     await repo.recordAuditEvent(

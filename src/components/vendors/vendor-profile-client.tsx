@@ -86,6 +86,10 @@ export function VendorProfileClient({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [ledgerSearch, setLedgerSearch] = useState("");
+  const [billSearch, setBillSearch] = useState("");
+  const [billSettlementFilter, setBillSettlementFilter] = useState<"all" | "unpaid" | "partial" | "paid" | "voided">("all");
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState("all");
   const [loading, setLoading] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -416,6 +420,20 @@ export function VendorProfileClient({
               >
                 {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Filter"}
               </Button>
+              {dateFrom || dateTo || ledgerSearch ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setDateFrom("");
+                    setDateTo("");
+                    setLedgerSearch("");
+                    refreshProfile("", "");
+                  }}
+                >
+                  Clear
+                </Button>
+              ) : null}
               {canExport ? (
                 <div className="flex gap-1 border-l border-slate-200 pl-2">
                   <Button size="sm" variant="outline" onClick={() => exportStatement("pdf")}>
@@ -532,6 +550,41 @@ export function VendorProfileClient({
 
       {tab === "purchases" ? (
         <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+            <Input
+              type="search"
+              placeholder="Search ref, vendor bill #..."
+              className="h-8 w-52 bg-white text-xs"
+              value={billSearch}
+              onChange={(e) => setBillSearch(e.target.value)}
+            />
+            <Select
+              aria-label="Filter vendor bills"
+              className="h-8 w-36 bg-white text-xs"
+              value={billSettlementFilter}
+              onChange={(e) =>
+                setBillSettlementFilter(e.target.value as typeof billSettlementFilter)
+              }
+            >
+              <option value="all">All Bills</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="partial">Partial</option>
+              <option value="paid">Paid</option>
+              <option value="voided">Voided</option>
+            </Select>
+            {billSearch || billSettlementFilter !== "all" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setBillSearch("");
+                  setBillSettlementFilter("all");
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-700">
@@ -547,42 +600,61 @@ export function VendorProfileClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {bills.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                      No purchase bills recorded for this vendor.
-                    </td>
-                  </tr>
-                ) : (
-                  bills.map((b) => (
-                    <tr
-                      key={b.id}
-                      onClick={() => setInspectBillId(b.id)}
-                      className="cursor-pointer hover:bg-slate-50"
-                    >
-                      <td className="px-4 py-2.5 font-semibold text-blue-700">{b.internalRef}</td>
-                      <td className="px-4 py-2.5">{b.vendorBillNumber || "—"}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{formatDatePK(b.billDate)}</td>
-                      <td className="px-4 py-2.5">
-                        <span className="capitalize">{b.mode}</span> • {b.primaryCategoryName || "—"}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatPKRAbs(b.totalPaisa)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
-                        {formatPKRAbs(b.allocatedPaisa)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatPKRAbs(b.remainingPaisa)}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant={b.status === "voided" ? "danger" : "success"}>
-                          {b.status}
-                        </Badge>
+                {(() => {
+                  const filteredVendorBills = bills.filter((b) => {
+                    if (billSettlementFilter === "voided" && b.status !== "voided") return false;
+                    if (billSettlementFilter === "unpaid" && (b.status !== "posted" || b.allocatedPaisa > 0)) return false;
+                    if (billSettlementFilter === "partial" && (b.status !== "posted" || b.allocatedPaisa === 0 || b.remainingPaisa === 0)) return false;
+                    if (billSettlementFilter === "paid" && (b.status !== "posted" || b.remainingPaisa > 0)) return false;
+                    if (billSearch.trim()) {
+                      const q = billSearch.trim().toLowerCase();
+                      return (
+                        b.internalRef.toLowerCase().includes(q) ||
+                        (b.vendorBillNumber || "").toLowerCase().includes(q) ||
+                        (b.notes || "").toLowerCase().includes(q)
+                      );
+                    }
+                    return true;
+                  });
+                  return filteredVendorBills.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        {bills.length === 0
+                          ? "No purchase bills recorded for this vendor."
+                          : "No purchase bills match your filters."}
                       </td>
                     </tr>
-                  ))
-                )}
+                  ) : (
+                    filteredVendorBills.map((b) => (
+                      <tr
+                        key={b.id}
+                        onClick={() => setInspectBillId(b.id)}
+                        className="cursor-pointer hover:bg-slate-50"
+                      >
+                        <td className="px-4 py-2.5 font-semibold text-blue-700">{b.internalRef}</td>
+                        <td className="px-4 py-2.5">{b.vendorBillNumber || "—"}</td>
+                        <td className="px-4 py-2.5 text-slate-600">{formatDatePK(b.billDate)}</td>
+                        <td className="px-4 py-2.5">
+                          <span className="capitalize">{b.mode}</span> • {b.primaryCategoryName || "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                          {formatPKRAbs(b.totalPaisa)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
+                          {formatPKRAbs(b.allocatedPaisa)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                          {formatPKRAbs(b.remainingPaisa)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant={b.status === "voided" ? "danger" : "success"}>
+                            {b.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))
+                  );
+                })()}
               </tbody>
             </table>
           </div>
@@ -591,6 +663,39 @@ export function VendorProfileClient({
 
       {tab === "payments" ? (
         <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+            <Input
+              type="search"
+              placeholder="Search voucher #, ref..."
+              className="h-8 w-52 bg-white text-xs"
+              value={paymentSearch}
+              onChange={(e) => setPaymentSearch(e.target.value)}
+            />
+            <Select
+              aria-label="Filter vendor payments by method"
+              className="h-8 w-40 bg-white text-xs"
+              value={paymentMethodFilter}
+              onChange={(e) => setPaymentMethodFilter(e.target.value)}
+            >
+              <option value="all">All Methods</option>
+              <option value="Cash">Cash</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Online/Other">Online/Other</option>
+            </Select>
+            {paymentSearch || paymentMethodFilter !== "all" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setPaymentSearch("");
+                  setPaymentMethodFilter("all");
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-700">
@@ -605,44 +710,60 @@ export function VendorProfileClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {payments.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                      No payments recorded for this vendor.
-                    </td>
-                  </tr>
-                ) : (
-                  payments.map((p) => (
-                    <tr
-                      key={p.id}
-                      onClick={() => setInspectPaymentId(p.id)}
-                      className="cursor-pointer hover:bg-slate-50"
-                    >
-                      <td className="px-4 py-2.5 font-semibold text-emerald-700">
-                        {p.voucherNumber}
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-600">{formatDatePK(p.paymentDate)}</td>
-                      <td className="px-4 py-2.5">
-                        {p.method}
-                        {p.reference ? ` (${p.reference})` : ""}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
-                        {formatPKRAbs(p.amountPaisa)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums">
-                        {formatPKRAbs(p.allocatedToBillsPaisa)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
-                        {formatPKRAbs(p.unallocatedAdvancePaisa)}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant={p.status === "voided" ? "danger" : "success"}>
-                          {p.status}
-                        </Badge>
+                {(() => {
+                  const filteredVendorPayments = payments.filter((p) => {
+                    if (paymentMethodFilter !== "all" && p.method !== paymentMethodFilter) return false;
+                    if (paymentSearch.trim()) {
+                      const q = paymentSearch.trim().toLowerCase();
+                      return (
+                        p.voucherNumber.toLowerCase().includes(q) ||
+                        (p.reference || "").toLowerCase().includes(q) ||
+                        (p.notes || "").toLowerCase().includes(q)
+                      );
+                    }
+                    return true;
+                  });
+                  return filteredVendorPayments.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                        {payments.length === 0
+                          ? "No payments recorded for this vendor."
+                          : "No payments match your filters."}
                       </td>
                     </tr>
-                  ))
-                )}
+                  ) : (
+                    filteredVendorPayments.map((p) => (
+                      <tr
+                        key={p.id}
+                        onClick={() => setInspectPaymentId(p.id)}
+                        className="cursor-pointer hover:bg-slate-50"
+                      >
+                        <td className="px-4 py-2.5 font-semibold text-emerald-700">
+                          {p.voucherNumber}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">{formatDatePK(p.paymentDate)}</td>
+                        <td className="px-4 py-2.5">
+                          {p.method}
+                          {p.reference ? ` (${p.reference})` : ""}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-semibold tabular-nums">
+                          {formatPKRAbs(p.amountPaisa)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">
+                          {formatPKRAbs(p.allocatedToBillsPaisa)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
+                          {formatPKRAbs(p.unallocatedAdvancePaisa)}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant={p.status === "voided" ? "danger" : "success"}>
+                            {p.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))
+                  );
+                })()}
               </tbody>
             </table>
           </div>
@@ -841,6 +962,7 @@ export function VendorProfileClient({
           if (!o) setInspectPaymentId(null);
         }}
         onVoided={() => refreshProfile()}
+        onUpdated={() => refreshProfile()}
       />
     </div>
   );

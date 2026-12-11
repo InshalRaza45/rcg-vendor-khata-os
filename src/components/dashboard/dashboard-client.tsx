@@ -592,6 +592,7 @@ export function DashboardClient({
           if (!o) setInspectPaymentId(null);
         }}
         onVoided={() => refreshAll(dateFrom || undefined, dateTo || undefined)}
+        onUpdated={() => refreshAll(dateFrom || undefined, dateTo || undefined)}
       />
     </div>
   );

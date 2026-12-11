@@ -5,11 +5,13 @@ import type {
   BalanceType,
   BillMode,
   DashboardStats,
+  DataMode,
   ItemUnit,
   LedgerEntry,
   OpeningBalance,
   Organization,
   OrganizationPreferences,
+  POStatus,
   Payment,
   PaymentMethod,
   PurchaseBill,
@@ -29,8 +31,15 @@ export interface VendorFilterParams {
   search?: string;
   categoryId?: string;
   status?: VendorStatus | "all";
+  balanceFilter?: "all" | "payable" | "advance" | "settled";
   page?: number;
   pageSize?: number;
+}
+
+export interface POFilterParams {
+  vendorId?: string;
+  status?: POStatus | "all";
+  search?: string;
 }
 
 export interface BillFilterParams {
@@ -213,7 +222,7 @@ export interface AgingReportRow {
 }
 
 export interface DataRepository {
-  getMode(): "local" | "supabase";
+  getMode(): DataMode;
 
   // Auth & Users
   authenticateLocal(email: string, password: string): Promise<SessionUser | null>;
@@ -266,7 +275,7 @@ export interface DataRepository {
   // Purchase Orders (Optional)
   listPurchaseOrders(
     orgId: string,
-    vendorId?: string
+    filterOrVendorId?: string | POFilterParams
   ): Promise<PurchaseOrder[]>;
   getPurchaseOrder(orgId: string, poId: string): Promise<PurchaseOrder | null>;
   getPurchaseOrderDetail(orgId: string, poId: string): Promise<PurchaseOrderDetail | null>;
@@ -291,6 +300,11 @@ export interface DataRepository {
   listPayments(orgId: string, params: PaymentFilterParams): Promise<PaginatedResult<Payment>>;
   getPayment(orgId: string, paymentId: string): Promise<Payment | null>;
   createPayment(actor: SessionUser, input: CreatePaymentInput): Promise<Payment>;
+  updatePaymentAllocations(
+    actor: SessionUser,
+    paymentId: string,
+    input: { allocations: { purchaseBillId: string; allocatedPaisa: number }[]; reason: string }
+  ): Promise<Payment>;
   voidPayment(actor: SessionUser, paymentId: string, reason: string): Promise<Payment>;
 
   // Vendor Ledger & Statements
@@ -319,9 +333,11 @@ export interface DataRepository {
       fileName: string;
       mimeType: string;
       sizeBytes: number;
+      content?: Buffer;
     }
   ): Promise<AttachmentRecord>;
   getAttachment(orgId: string, attachmentId: string): Promise<AttachmentRecord | null>;
+  getAttachmentBlob(orgId: string, attachmentId: string): Promise<Buffer | null>;
   listVendorDocuments(orgId: string, vendorId: string): Promise<AttachmentRecord[]>;
   linkAttachmentToEntity(
     actor: SessionUser,
@@ -345,7 +361,16 @@ export interface DataRepository {
   // Exports & Backups & Demo Reset
   getAllExportDataset(
     orgId: string,
-    filters?: { vendorId?: string; dateFrom?: string; dateTo?: string }
+    filters?: {
+      vendorId?: string;
+      categoryId?: string;
+      paymentStatus?: "unpaid" | "partial" | "paid" | "all";
+      status?: "posted" | "voided" | "all";
+      method?: PaymentMethod | "all";
+      search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+    }
   ): Promise<{
     organization: Organization;
     categories: VendorCategory[];
@@ -360,6 +385,7 @@ export interface DataRepository {
   listBackups(orgId: string): Promise<BackupRecord[]>;
   createBackup(actor: SessionUser, note?: string): Promise<BackupRecord>;
   getBackupRecord(orgId: string, backupId: string): Promise<BackupRecord | null>;
+  getBackupBlob(orgId: string, backupId: string): Promise<Buffer | null>;
   restoreBackup(actor: SessionUser, backupId: string, reason: string): Promise<BackupRecord>;
   resetDemoData(actor: SessionUser): Promise<void>;
 }

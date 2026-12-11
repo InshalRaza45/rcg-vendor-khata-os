@@ -15,6 +15,8 @@ import {
 } from "@/lib/exports/pdf-export";
 import { formatDateTimePK, formatVendorBalance, todayDatePK } from "@/lib/format";
 
+import type { PaymentMethod } from "@/types/domain";
+
 export async function GET(req: Request) {
   try {
     const user = await requireSessionUser();
@@ -24,6 +26,12 @@ export async function GET(req: Request) {
     const format = (searchParams.get("format") || "xlsx").toLowerCase();
     const scope = (searchParams.get("scope") || "all").toLowerCase();
     const vendorId = searchParams.get("vendorId") || undefined;
+    const categoryId = searchParams.get("categoryId") || undefined;
+    const paymentStatus =
+      (searchParams.get("paymentStatus") as "unpaid" | "partial" | "paid" | "all" | null) || undefined;
+    const status = (searchParams.get("status") as "posted" | "voided" | "all" | null) || undefined;
+    const method = (searchParams.get("method") as PaymentMethod | "all" | null) || undefined;
+    const search = searchParams.get("search") || undefined;
     const dateFrom = searchParams.get("dateFrom") || undefined;
     const dateTo = searchParams.get("dateTo") || undefined;
 
@@ -166,6 +174,11 @@ export async function GET(req: Request) {
 
     const dataset = await repo.getAllExportDataset(user.organizationId, {
       vendorId,
+      categoryId,
+      paymentStatus,
+      status,
+      method,
+      search,
       dateFrom,
       dateTo,
     });

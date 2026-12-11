@@ -165,6 +165,11 @@ export const paymentCreateSchema = z.object({
   allocations: z.array(paymentAllocationInputSchema).default([]),
 });
 
+export const paymentAllocationUpdateSchema = z.object({
+  allocations: z.array(paymentAllocationInputSchema).default([]),
+  reason: z.string().trim().min(5, "Provide a clear reason (min 5 characters)").max(500),
+});
+
 export const voidTransactionSchema = z.object({
   reason: z.string().trim().min(5, "Provide a clear reason (min 5 characters)").max(500),
 });

@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { handleApiError, requireSessionUser } from "@/lib/auth/server";
 import { verifySignedAttachmentToken } from "@/lib/auth/session";
 import { getRepository } from "@/lib/db";
-import { readLocalAttachmentFile } from "@/lib/storage/attachments";
 
 export async function GET(req: Request) {
   try {
@@ -20,7 +19,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Attachment not found" }, { status: 404 });
     }
 
-    const fileBuf = readLocalAttachmentFile(attachment.storagePath);
+    const fileBuf = await repo.getAttachmentBlob(user.organizationId, attachment.id);
     if (!fileBuf) {
       return NextResponse.json({ error: "Attachment file missing from storage" }, { status: 404 });
     }

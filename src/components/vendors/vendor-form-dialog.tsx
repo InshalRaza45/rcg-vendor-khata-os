@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import {
   Dialog,
@@ -58,6 +59,7 @@ function VendorFormBody({
   onSaved,
 }: Omit<VendorFormDialogProps, "open">) {
   const { toast } = useToast();
+  const router = useRouter();
   const isEdit = Boolean(initialVendor);
 
   const [name, setName] = useState(initialVendor?.name ?? "");
@@ -84,6 +86,7 @@ function VendorFormBody({
 
   const [duplicates, setDuplicates] = useState<Vendor[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [openAfterSave, setOpenAfterSave] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Check duplicate vendor warning
@@ -168,6 +171,9 @@ function VendorFormBody({
       });
       onSaved(data.vendor);
       onOpenChange(false);
+      if (!isEdit && openAfterSave && data.vendor?.id) {
+        router.push(`/vendors/${data.vendor.id}`);
+      }
     } catch {
       setError("Network error while saving vendor");
     } finally {
@@ -366,11 +372,21 @@ function VendorFormBody({
             </div>
           ) : null}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={submitting}>
+            {!isEdit ? (
+              <Button
+                type="submit"
+                variant="secondary"
+                disabled={submitting}
+                onClick={() => setOpenAfterSave(true)}
+              >
+                Create &amp; Open Khata
+              </Button>
+            ) : null}
+            <Button type="submit" disabled={submitting} onClick={() => setOpenAfterSave(false)}>
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" /> Saving...

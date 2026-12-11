@@ -1,10 +1,8 @@
-import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { handleApiError, requireSessionUser } from "@/lib/auth/server";
 import { assertAdmin } from "@/lib/auth/session";
 import { getRepository } from "@/lib/db";
-import { getLocalBackupsDir } from "@/lib/storage/attachments";
 
 export async function GET(
   _req: Request,
@@ -19,12 +17,10 @@ export async function GET(
     if (!record || record.isSimulated || !record.filePath) {
       return NextResponse.json({ error: "Downloadable backup archive not found" }, { status: 404 });
     }
-    const baseDir = path.resolve(getLocalBackupsDir());
-    const fullPath = path.resolve(baseDir, path.basename(record.filePath));
-    if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) {
-      return NextResponse.json({ error: "Backup archive missing on disk" }, { status: 404 });
+    const buf = await repo.getBackupBlob(user.organizationId, id);
+    if (!buf) {
+      return NextResponse.json({ error: "Backup archive missing from storage" }, { status: 404 });
     }
-    const buf = fs.readFileSync(fullPath);
     await repo.recordAuditEvent(
       user,
       "export",

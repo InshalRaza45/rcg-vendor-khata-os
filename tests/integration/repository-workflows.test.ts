@@ -519,4 +519,93 @@ describe("RCG Purchasing & Vendor Khata OS Integration Workflows", () => {
       })
     ).rejects.toThrow(/cancelled/i);
   });
+
+  it("supports vendor balance filters, PO filters, payment allocation updates, and attachment/backup blob reads", async () => {
+    const cats = await repo.listCategories(adminUser.organizationId);
+    const v = await repo.createVendor(accountantUser, {
+      name: "Khata Alloc Vendor",
+      phone: "0311-5559999",
+      status: "active",
+      categoryIds: [cats[0].id],
+    });
+
+    const bill1 = await repo.createPurchaseBill(accountantUser, {
+      vendorId: v.id,
+      billDate: "2026-05-01",
+      mode: "simple",
+      totalPaisa: toPaisa(10000),
+      primaryCategoryId: cats[0].id,
+    });
+    const bill2 = await repo.createPurchaseBill(accountantUser, {
+      vendorId: v.id,
+      billDate: "2026-05-02",
+      mode: "simple",
+      totalPaisa: toPaisa(8000),
+      primaryCategoryId: cats[0].id,
+    });
+
+    // Record payment initially as 100% unallocated advance (12,000 PKR)
+    const pay = await repo.createPayment(accountantUser, {
+      vendorId: v.id,
+      paymentDate: "2026-05-03",
+      amountPaisa: toPaisa(12000),
+      method: "Bank Transfer",
+      allocations: [],
+    });
+    expect(pay.unallocatedAdvancePaisa).toBe(toPaisa(12000));
+    expect(pay.allocatedToBillsPaisa).toBe(0);
+
+    // Re-allocate 10,000 to bill1 and 2,000 to bill2
+    const updatedPay = await repo.updatePaymentAllocations(accountantUser, pay.id, {
+      reason: "Applied supplier advance against May invoices",
+      allocations: [
+        { purchaseBillId: bill1.id, allocatedPaisa: toPaisa(10000) },
+        { purchaseBillId: bill2.id, allocatedPaisa: toPaisa(2000) },
+      ],
+    });
+    expect(updatedPay.allocatedToBillsPaisa).toBe(toPaisa(12000));
+    expect(updatedPay.unallocatedAdvancePaisa).toBe(0);
+
+    const b1After = await repo.getBill(adminUser.organizationId, bill1.id);
+    const b2After = await repo.getBill(adminUser.organizationId, bill2.id);
+    expect(b1After?.remainingPaisa).toBe(0);
+    expect(b2After?.remainingPaisa).toBe(toPaisa(6000));
+
+    // Reject over-allocation beyond payment amount
+    await expect(
+      repo.updatePaymentAllocations(accountantUser, pay.id, {
+        reason: "Invalid excess allocation",
+        allocations: [
+          { purchaseBillId: bill1.id, allocatedPaisa: toPaisa(10000) },
+          { purchaseBillId: bill2.id, allocatedPaisa: toPaisa(5000) },
+        ],
+      })
+    ).rejects.toThrow(/exceed payment amount/i);
+
+    // Verify vendor balanceFilter ("payable" vs "advance" vs "settled")
+    const payableVendors = await repo.listVendors(adminUser.organizationId, {
+      balanceFilter: "payable",
+      search: "Khata Alloc",
+    });
+    expect(payableVendors.items.some((x) => x.id === v.id)).toBe(true);
+
+    const settledVendors = await repo.listVendors(adminUser.organizationId, {
+      balanceFilter: "settled",
+      search: "Khata Alloc",
+    });
+    expect(settledVendors.items.some((x) => x.id === v.id)).toBe(false);
+
+    // Verify PO search & status filter
+    const poPartial = await repo.listPurchaseOrders(adminUser.organizationId, {
+      status: "partial",
+    });
+    expect(poPartial.length).toBeGreaterThanOrEqual(1);
+    expect(poPartial.every((p) => p.status === "partial")).toBe(true);
+
+    // Verify backup blob retrieval
+    const latestBackup = await repo.createBackup(adminUser, "Blob download integration verify");
+    const blob = await repo.getBackupBlob(adminUser.organizationId, latestBackup.id);
+    expect(blob).not.toBeNull();
+    expect(blob!.length).toBeGreaterThan(1000);
+  });
 });

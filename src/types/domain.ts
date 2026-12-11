@@ -1,3 +1,4 @@
+export type DataMode = "local" | "postgres" | "supabase";
 export type UserRole = "admin" | "accountant";
 
 export type VendorStatus = "active" | "inactive";

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   flexRender,
@@ -10,7 +10,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { ArrowUpDown, ChevronLeft, ChevronRight, Search, UserPlus } from "lucide-react";
+import { ArrowUpDown, ChevronLeft, ChevronRight, RotateCcw, Search, UserPlus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -40,12 +40,28 @@ export function VendorsListClient({
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("all");
   const [status, setStatus] = useState<"all" | "active" | "inactive">("all");
+  const [balanceFilter, setBalanceFilter] = useState<"all" | "payable" | "advance" | "settled">("all");
   const [loading, setLoading] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
 
   const fetchVendors = useCallback(
-    async (opts?: { page?: number; search?: string; categoryId?: string; status?: string }) => {
+    async (opts?: {
+      page?: number;
+      search?: string;
+      categoryId?: string;
+      status?: string;
+      balanceFilter?: string;
+    }) => {
+      const reqId = ++reqSeqRef.current;
       setLoading(true);
       try {
         const p = opts?.page ?? page;
@@ -55,20 +71,33 @@ export function VendorsListClient({
           search: opts?.search ?? search,
           categoryId: opts?.categoryId ?? categoryId,
           status: opts?.status ?? status,
+          balanceFilter: opts?.balanceFilter ?? balanceFilter,
         });
         const res = await fetch(`/api/vendors?${qs.toString()}`);
-        if (res.ok) {
+        if (res.ok && reqId === reqSeqRef.current) {
           const d = await res.json();
           setVendors(d.items || []);
           setTotal(d.total || 0);
           setPage(d.page || 1);
         }
       } finally {
-        setLoading(false);
+        if (reqId === reqSeqRef.current) setLoading(false);
       }
     },
-    [page, search, categoryId, status]
+    [page, search, categoryId, status, balanceFilter]
   );
+
+  const hasActiveFilters =
+    search.trim().length > 0 || categoryId !== "all" || status !== "all" || balanceFilter !== "all";
+
+  function clearFilters() {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearch("");
+    setCategoryId("all");
+    setStatus("all");
+    setBalanceFilter("all");
+    fetchVendors({ page: 1, search: "", categoryId: "all", status: "all", balanceFilter: "all" });
+  }
 
   const columns = useMemo<ColumnDef<VendorSummary>[]>(
     () => [
@@ -222,11 +251,15 @@ export function VendorsListClient({
               onChange={(e) => {
                 const val = e.target.value;
                 setSearch(val);
-                fetchVendors({ page: 1, search: val });
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  fetchVendors({ page: 1, search: val });
+                }, 180);
               }}
             />
           </div>
           <Select
+            aria-label="Filter by category"
             className="w-40"
             value={categoryId}
             onChange={(e) => {
@@ -243,6 +276,7 @@ export function VendorsListClient({
             ))}
           </Select>
           <Select
+            aria-label="Filter by vendor status"
             className="w-32"
             value={status}
             onChange={(e) => {
@@ -255,6 +289,26 @@ export function VendorsListClient({
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
           </Select>
+          <Select
+            aria-label="Filter by khata balance"
+            className="w-40"
+            value={balanceFilter}
+            onChange={(e) => {
+              const val = e.target.value as "all" | "payable" | "advance" | "settled";
+              setBalanceFilter(val);
+              fetchVendors({ page: 1, balanceFilter: val });
+            }}
+          >
+            <option value="all">All Balances</option>
+            <option value="payable">Outstanding Payable</option>
+            <option value="advance">Vendor Advance</option>
+            <option value="settled">Settled (Rs. 0)</option>
+          </Select>
+          {hasActiveFilters ? (
+            <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" /> Clear
+            </Button>
+          ) : null}
         </div>
 
         <Button onClick={() => setCreateOpen(true)}>

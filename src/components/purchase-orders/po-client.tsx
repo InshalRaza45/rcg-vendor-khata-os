@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, ClipboardPlus, Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, ClipboardPlus, Loader2, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +34,12 @@ function sanitizeDecimalInput(raw: string): string {
 export function POClient({ initialPOs, vendors, categories }: POClientProps) {
   const { toast } = useToast();
   const [pos, setPos] = useState<PurchaseOrder[]>(initialPOs);
+  const [loading, setLoading] = useState(false);
+  const [filterVendorId, setFilterVendorId] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [search, setSearch] = useState("");
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
@@ -59,12 +65,44 @@ export function POClient({ initialPOs, vendors, categories }: POClientProps) {
   ]);
   const [saving, setSaving] = useState(false);
 
-  async function reloadPOs() {
-    const res = await fetch("/api/purchase-orders");
-    if (res.ok) {
-      const d = await res.json();
-      setPos(d.purchaseOrders || []);
-    }
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
+
+  const reloadPOs = useCallback(
+    async (opts?: { vendorId?: string; status?: string; search?: string }) => {
+      const reqId = ++reqSeqRef.current;
+      setLoading(true);
+      try {
+        const qs = new URLSearchParams();
+        const vId = opts?.vendorId ?? filterVendorId;
+        const st = opts?.status ?? filterStatus;
+        const q = opts?.search ?? search;
+        if (vId && vId !== "all") qs.set("vendorId", vId);
+        if (st && st !== "all") qs.set("status", st);
+        if (q.trim()) qs.set("search", q.trim());
+        const res = await fetch(`/api/purchase-orders?${qs.toString()}`);
+        if (res.ok && reqId === reqSeqRef.current) {
+          const d = await res.json();
+          setPos(d.purchaseOrders || []);
+        }
+      } finally {
+        if (reqId === reqSeqRef.current) setLoading(false);
+      }
+    },
+    [filterVendorId, filterStatus, search]
+  );
+
+  const hasActiveFilters = filterVendorId !== "all" || filterStatus !== "all" || search.trim().length > 0;
+
+  function clearFilters() {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setFilterVendorId("all");
+    setFilterStatus("all");
+    setSearch("");
+    reloadPOs({ vendorId: "all", status: "all", search: "" });
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -108,23 +146,73 @@ export function POClient({ initialPOs, vendors, categories }: POClientProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Optional Purchase Orders (PO Tracking)
-          </h2>
-          <p className="text-xs text-slate-500">
-            POs are never mandatory for delivered bills. Click Open on any PO to view details, receive goods, edit, or cancel.
-          </p>
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-56">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Input
+              placeholder="Search PO #, vendor, item..."
+              className="pl-9"
+              value={search}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearch(val);
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  reloadPOs({ search: val });
+                }, 180);
+              }}
+            />
+          </div>
+          <Select
+            aria-label="Filter POs by vendor"
+            className="w-44"
+            value={filterVendorId}
+            onChange={(e) => {
+              setFilterVendorId(e.target.value);
+              reloadPOs({ vendorId: e.target.value });
+            }}
+          >
+            <option value="all">All Vendors</option>
+            {vendors.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Filter POs by status"
+            className="w-36"
+            value={filterStatus}
+            onChange={(e) => {
+              setFilterStatus(e.target.value);
+              reloadPOs({ status: e.target.value });
+            }}
+          >
+            <option value="all">All PO Status</option>
+            <option value="open">Open</option>
+            <option value="partial">Partial</option>
+            <option value="fulfilled">Fulfilled</option>
+            <option value="cancelled">Cancelled</option>
+          </Select>
+          {hasActiveFilters ? (
+            <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" /> Clear
+            </Button>
+          ) : null}
         </div>
         <Button onClick={() => setCreateOpen(true)}>
           <ClipboardPlus className="h-4 w-4" /> Create Purchase Order
         </Button>
       </div>
 
-      {pos.length === 0 ? (
+      {loading ? (
+        <Card className="p-8 text-center text-xs text-slate-400">Loading Purchase Orders...</Card>
+      ) : pos.length === 0 ? (
         <Card className="p-8 text-center text-xs text-slate-500">
-          No Purchase Orders created yet. Click &quot;Create Purchase Order&quot; to create one.
+          {hasActiveFilters
+            ? "No Purchase Orders match your selected filters."
+            : 'No Purchase Orders created yet. Click "Create Purchase Order" to create one.'}
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

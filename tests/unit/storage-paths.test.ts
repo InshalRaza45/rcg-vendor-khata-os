@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSessionToken, getSessionSecret, verifySessionToken } from "@/lib/auth/session";
+import { getDataMode, isDemoMode } from "@/lib/db";
 import { getLocalDataDir } from "@/lib/storage/attachments";
 
 describe("local data directory and Vercel fallback resolution", () => {
@@ -11,6 +12,11 @@ describe("local data directory and Vercel fallback resolution", () => {
     VERCEL: process.env.VERCEL,
     AWS_LAMBDA_FUNCTION_NAME: process.env.AWS_LAMBDA_FUNCTION_NAME,
     APP_SESSION_SECRET: process.env.APP_SESSION_SECRET,
+    POSTGRES_URL: process.env.POSTGRES_URL,
+    POSTGRES_URL_NON_POOLING: process.env.POSTGRES_URL_NON_POOLING,
+    DATABASE_URL: process.env.DATABASE_URL,
+    DATA_MODE: process.env.DATA_MODE,
+    DEMO_MODE: process.env.DEMO_MODE,
   };
 
   afterEach(() => {
@@ -84,5 +90,25 @@ describe("local data directory and Vercel fallback resolution", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("auto-selects persistent postgres when POSTGRES_URL is configured unless DATA_MODE=local", () => {
+    delete process.env.DATA_MODE;
+    delete process.env.DEMO_MODE;
+    delete process.env.POSTGRES_URL;
+    delete process.env.POSTGRES_URL_NON_POOLING;
+    delete process.env.DATABASE_URL;
+    expect(getDataMode()).toBe("local");
+    expect(isDemoMode()).toBe(true);
+
+    process.env.POSTGRES_URL = "postgresql://user:pass@db.example.com:5432/postgres";
+    expect(getDataMode()).toBe("postgres");
+    expect(isDemoMode()).toBe(false);
+
+    process.env.DEMO_MODE = "true";
+    expect(isDemoMode()).toBe(true);
+
+    process.env.DATA_MODE = "local";
+    expect(getDataMode()).toBe("local");
   });
 });

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Download, FileText, Printer, Search, Wallet } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FileText, Printer, RotateCcw, Search, Wallet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -35,6 +35,7 @@ export function PaymentsRegisterClient({
   const [search, setSearch] = useState("");
   const [vendorId, setVendorId] = useState("all");
   const [method, setMethod] = useState("all");
+  const [paymentStatus, setPaymentStatus] = useState<"all" | "posted" | "voided">("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [loading, setLoading] = useState(false);
@@ -43,6 +44,14 @@ export function PaymentsRegisterClient({
   const [inspectPaymentId, setInspectPaymentId] = useState<string | null>(
     initialInspectPaymentId || null
   );
+  const reqSeqRef = useRef(0);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
 
   const fetchPayments = useCallback(
     async (opts?: {
@@ -50,9 +59,11 @@ export function PaymentsRegisterClient({
       search?: string;
       vendorId?: string;
       method?: string;
+      status?: string;
       dateFrom?: string;
       dateTo?: string;
     }) => {
+      const reqId = ++reqSeqRef.current;
       setLoading(true);
       try {
         const p = opts?.page ?? page;
@@ -62,24 +73,63 @@ export function PaymentsRegisterClient({
           search: opts?.search ?? search,
           vendorId: opts?.vendorId ?? vendorId,
           method: opts?.method ?? method,
+          status: opts?.status ?? paymentStatus,
         });
         const df = opts?.dateFrom ?? dateFrom;
         const dt = opts?.dateTo ?? dateTo;
         if (df) qs.set("dateFrom", df);
         if (dt) qs.set("dateTo", dt);
         const res = await fetch(`/api/payments?${qs.toString()}`);
-        if (res.ok) {
+        if (res.ok && reqId === reqSeqRef.current) {
           const d = await res.json();
           setPayments(d.items || []);
           setTotal(d.total || 0);
           setPage(d.page || 1);
         }
       } finally {
-        setLoading(false);
+        if (reqId === reqSeqRef.current) setLoading(false);
       }
     },
-    [page, search, vendorId, method, dateFrom, dateTo]
+    [page, search, vendorId, method, paymentStatus, dateFrom, dateTo]
   );
+
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    vendorId !== "all" ||
+    method !== "all" ||
+    paymentStatus !== "all" ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
+
+  function clearFilters() {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    setSearch("");
+    setVendorId("all");
+    setMethod("all");
+    setPaymentStatus("all");
+    setDateFrom("");
+    setDateTo("");
+    fetchPayments({
+      page: 1,
+      search: "",
+      vendorId: "all",
+      method: "all",
+      status: "all",
+      dateFrom: "",
+      dateTo: "",
+    });
+  }
+
+  function buildExportQuery(format: "pdf" | "csv") {
+    const qs = new URLSearchParams({ format, scope: "payments" });
+    if (vendorId !== "all") qs.set("vendorId", vendorId);
+    if (method !== "all") qs.set("method", method);
+    if (paymentStatus !== "all") qs.set("status", paymentStatus);
+    if (search.trim()) qs.set("search", search.trim());
+    if (dateFrom) qs.set("dateFrom", dateFrom);
+    if (dateTo) qs.set("dateTo", dateTo);
+    return qs.toString();
+  }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -94,12 +144,17 @@ export function PaymentsRegisterClient({
               className="pl-9"
               value={search}
               onChange={(e) => {
-                setSearch(e.target.value);
-                fetchPayments({ page: 1, search: e.target.value });
+                const val = e.target.value;
+                setSearch(val);
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                searchTimerRef.current = setTimeout(() => {
+                  fetchPayments({ page: 1, search: val });
+                }, 180);
               }}
             />
           </div>
           <Select
+            aria-label="Filter payments by vendor"
             className="w-44"
             value={vendorId}
             onChange={(e) => {
@@ -115,6 +170,7 @@ export function PaymentsRegisterClient({
             ))}
           </Select>
           <Select
+            aria-label="Filter by payment method"
             className="w-40"
             value={method}
             onChange={(e) => {
@@ -128,7 +184,22 @@ export function PaymentsRegisterClient({
             <option value="Cheque">Cheque</option>
             <option value="Online/Other">Online/Other</option>
           </Select>
+          <Select
+            aria-label="Filter by payment status"
+            className="w-32"
+            value={paymentStatus}
+            onChange={(e) => {
+              const val = e.target.value as "all" | "posted" | "voided";
+              setPaymentStatus(val);
+              fetchPayments({ page: 1, status: val });
+            }}
+          >
+            <option value="all">All Status</option>
+            <option value="posted">Posted</option>
+            <option value="voided">Voided</option>
+          </Select>
           <Input
+            aria-label="Payment date from"
             type="date"
             className="w-34 text-xs"
             value={dateFrom}
@@ -138,6 +209,7 @@ export function PaymentsRegisterClient({
             }}
           />
           <Input
+            aria-label="Payment date to"
             type="date"
             className="w-34 text-xs"
             value={dateTo}
@@ -146,32 +218,25 @@ export function PaymentsRegisterClient({
               fetchPayments({ page: 1, dateTo: e.target.value });
             }}
           />
+          {hasActiveFilters ? (
+            <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
+              <RotateCcw className="h-3.5 w-3.5" /> Clear
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const qs = new URLSearchParams({ format: "pdf", scope: "payments" });
-              if (vendorId !== "all") qs.set("vendorId", vendorId);
-              if (dateFrom) qs.set("dateFrom", dateFrom);
-              if (dateTo) qs.set("dateTo", dateTo);
-              window.open(`/api/exports?${qs.toString()}`, "_blank");
-            }}
+            onClick={() => window.open(`/api/exports?${buildExportQuery("pdf")}`, "_blank")}
           >
             <FileText className="h-4 w-4" /> PDF
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              const qs = new URLSearchParams({ format: "csv", scope: "payments" });
-              if (vendorId !== "all") qs.set("vendorId", vendorId);
-              if (dateFrom) qs.set("dateFrom", dateFrom);
-              if (dateTo) qs.set("dateTo", dateTo);
-              window.open(`/api/exports?${qs.toString()}`, "_blank");
-            }}
+            onClick={() => window.open(`/api/exports?${buildExportQuery("csv")}`, "_blank")}
           >
             <Download className="h-4 w-4" /> CSV
           </Button>
@@ -325,6 +390,7 @@ export function PaymentsRegisterClient({
           if (!o) setInspectPaymentId(null);
         }}
         onVoided={() => fetchPayments()}
+        onUpdated={() => fetchPayments()}
       />
     </div>
   );

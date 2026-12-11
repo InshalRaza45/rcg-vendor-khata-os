@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 
+import type { DataMode } from "@/types/domain";
+
 interface LoginFormProps {
-  dataMode: "local" | "supabase";
+  dataMode: DataMode;
   isDemoMode: boolean;
   demoHints: {
     adminEmail: string;
@@ -60,8 +62,8 @@ export function LoginForm({ dataMode, isDemoMode, demoHints }: LoginFormProps) {
             Factory Supplier Register, Bills, Payments &amp; Running Ledgers
           </p>
           <div className="mt-3 flex items-center justify-center gap-2">
-            <Badge variant={isDemoMode ? "warning" : "primary"}>
-              {isDemoMode ? "DEMO / LOCAL MODE" : dataMode.toUpperCase()}
+            <Badge variant={dataMode === "postgres" ? "success" : isDemoMode ? "warning" : "primary"}>
+              {dataMode === "postgres" ? "POSTGRESQL • PERSISTENT" : isDemoMode ? "DEMO / LOCAL MODE" : dataMode.toUpperCase()}
             </Badge>
             <span className="text-xs text-slate-400">PKR • Asia/Karachi</span>
           </div>

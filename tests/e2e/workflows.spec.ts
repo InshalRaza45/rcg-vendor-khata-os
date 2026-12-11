@@ -287,4 +287,94 @@ test.describe("RCG Purchasing & Vendor Khata OS Browser E2E", () => {
     expect(badResponses).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("Vendor creation -> immediate Khata open (no 404), payment re-allocation, filters & logout persistence", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const badResponses: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400 && !res.url().includes("non-existent-vendor")) {
+        badResponses.push(`${res.status()} ${res.url()}`);
+      }
+    });
+
+    await page.goto("/login");
+    await page.getByRole("button", { name: /Admin \/ Owner/i }).click();
+    await page.getByRole("button", { name: /Sign In to Khata OS/i }).click();
+    await page.waitForURL("**/dashboard");
+
+    // Workflow A: Add vendor with "Create & Open Khata" -> verify direct navigation + reload (no 404)
+    await page.goto("/vendors");
+    await page.getByRole("button", { name: /Add Vendor/i }).click();
+    await page.getByLabel("Vendor Name *").fill("Sialkot Prime Yarn");
+    await page.getByLabel("Phone Number").fill("0321-7771234");
+    await page.getByRole("button", { name: /Create & Open Khata/i }).click();
+    await page.waitForURL("**/vendors/**");
+    await expect(page.getByRole("heading", { name: "Sialkot Prime Yarn" })).toBeVisible();
+    const khataUrl = page.url();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Sialkot Prime Yarn" })).toBeVisible();
+
+    // Non-existent vendor UUID shows friendly Vendor Account Not Found (404) cleanly
+    await page.goto("/vendors/00000000-0000-4000-9999-999999999999");
+    await expect(page.getByText("Vendor Account Not Found")).toBeVisible();
+    await page.goto(khataUrl);
+
+    // Workflow B: Add bill -> record unallocated payment -> Edit Allocations -> reload -> verify
+    await page.getByRole("button", { name: /Record Bill/i }).click();
+    await page.getByLabel("Total Bill Amount (PKR) *").fill("15000");
+    await page.getByRole("button", { name: /Post Purchase Bill/i }).click();
+    await expect(page.getByText("Rs. 15,000.00").first()).toBeVisible();
+
+    await page.getByRole("button", { name: /Record Payment/i }).click();
+    await page.getByLabel("Payment Amount (PKR) *").fill("6000");
+    await page.getByRole("button", { name: /Post Payment/i }).click();
+    await expect(page.getByText("Rs. 9,000.00").first()).toBeVisible();
+
+    // Open payment in Payments tab -> Edit Allocations -> apply 6,000 against BILL -> reload
+    await page.getByRole("button", { name: /^Payments \(/i }).click();
+    await page.getByText(/PV-2026-/).first().click();
+    await page.getByRole("button", { name: /Edit Allocations/i }).click();
+    const allocDialog = page.getByRole("dialog");
+    await allocDialog.locator('input[type="number"]').first().fill("6000");
+    await allocDialog.locator("#alloc-update-reason").fill("Allocate advance to new invoice");
+    await allocDialog.getByRole("button", { name: /Save Allocations/i }).click();
+    await expect(page.getByText(/Updated Allocations/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    await page.reload();
+    await page.getByRole("button", { name: /^Purchases \(/i }).click();
+    await expect(page.getByText("Rs. 6,000.00").first()).toBeVisible();
+    await expect(page.getByText("Rs. 9,000.00").first()).toBeVisible();
+
+    // Workflow D: Filters + Clear across Vendors & Purchase Orders
+    await page.goto("/vendors");
+    await page.getByLabel("Filter by khata balance").selectOption("payable");
+    await page.getByPlaceholder("Search name, phone, company...").fill("Sialkot Prime Yarn");
+    await expect(page.getByRole("link", { name: "Sialkot Prime Yarn" })).toBeVisible();
+    await page.getByRole("button", { name: /^Clear$/i }).click();
+    await expect(page.getByRole("link", { name: "Al-Madina Fabrics" })).toBeVisible();
+
+    await page.goto("/purchase-orders");
+    await page.getByLabel("Filter POs by status").selectOption("partial");
+    await expect(page.getByText("PO-2026-002")).toBeVisible();
+    await page.getByRole("button", { name: /^Clear$/i }).click();
+    await expect(page.getByText("PO-2026-001")).toBeVisible();
+
+    // Workflow E: Logout -> login -> vendor still persisted
+    await page.getByRole("button", { name: "Sign Out" }).first().click();
+    await page.waitForURL("**/login");
+    await page.getByRole("button", { name: /Admin \/ Owner/i }).click();
+    await page.getByRole("button", { name: /Sign In to Khata OS/i }).click();
+    await page.waitForURL("**/dashboard");
+    await page.goto(khataUrl);
+    await expect(page.getByRole("heading", { name: "Sialkot Prime Yarn" })).toBeVisible();
+
+    expect(badResponses).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });
